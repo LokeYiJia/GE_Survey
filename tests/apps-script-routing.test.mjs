@@ -15,7 +15,7 @@ test('Leadlane retains account/lookup requests; survey actions cannot reach it',
   const health = JSON.parse(context.doGet({ parameter: { route: 'general' } }).text)
   assert.equal(health.success, true)
   assert.equal(health.destinationSheet, 'GE General Form')
-  assert.equal(health.build, '2026-12-04-sheet-source-of-truth-v5')
+  assert.equal(health.build, '2026-12-04-typed-columns-v6')
 })
 
 test('first Submit persists all 24 columns; popup updates only the same row', () => {
@@ -67,9 +67,27 @@ test('headers and ANP are checked before writing', () => {
   assert.equal(post({ ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '' }).success, false)
   assert.equal(writes.length, 1)
   assert.equal(post({ ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '1500.25' }).success, true)
-  assert.equal(sheet.data[1][20], '1500.25')
+  assert.equal(sheet.data[1][20], 1500.25)
   sheet.data[0][22] = 'Incorrect Header'
   assert.match(post(lead).error, /Sheet header mismatch/)
+  assert.equal(writes.length, 2)
+})
+
+test('typed currency ANP is verified by its raw number rather than its display format', () => {
+  const { post, sheet, writes } = setupSurvey()
+  const { submissionId } = post(lead)
+  const getRange = sheet.getRange.bind(sheet)
+  sheet.getRange = (row, column, height, width) => {
+    const range = getRange(row, column, height, width)
+    if (column === 18 && width === 4) {
+      range.getDisplayValues = () => [['Yes', 'Yes', 'Yes', 'RM 1,500.50']]
+    }
+    return range
+  }
+  const completed = { ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '1500.50' }
+  assert.equal(post(completed).success, true)
+  assert.equal(sheet.data[1][20], 1500.5)
+  assert.equal(post(completed).success, true)
   assert.equal(writes.length, 2)
 })
 

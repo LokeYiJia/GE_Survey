@@ -9,7 +9,7 @@ const LEADS_GATHERING_CONFIG = {
     'Hospital Survey',
     'Wedding Expo Survey',
   ],
-  scriptBuild: '2026-12-04-sheet-source-of-truth-v5',
+  scriptBuild: '2026-12-04-typed-columns-v6',
   expectedHeaders: [
     'Date',
     'Roadshow Location',
@@ -149,6 +149,11 @@ function handleGeneralSurveyPost_(e) {
     if (data.action === 'create') {
       const submissionId = Utilities.getUuid();
       const row = LEADS_GATHERING_CONFIG.baseColumnKeys.map(function (key) {
+        // Preserve identifiers as text without changing a table column's format.
+        if (['mobileNumber', 'icLast4', 'agentId'].indexOf(key) !== -1) {
+          const text = data[key] == null ? '' : String(data[key]);
+          return text ? "'" + text : '';
+        }
         return safeCell(data[key]);
       }).concat(
         LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function () { return ''; }),
@@ -158,12 +163,7 @@ function handleGeneralSurveyPost_(e) {
       if (rowNumber > sheet.getMaxRows()) {
         sheet.insertRowsAfter(sheet.getMaxRows(), rowNumber - sheet.getMaxRows());
       }
-      // Preserve leading zeroes in contact details, Agent ID and Submission ID.
-      ['Mobile Number', 'IC Num (last 4 digits)', 'Agent ID', 'Submission ID'].forEach(function (header) {
-        sheet.getRange(rowNumber, columns[header] + 1).setNumberFormat('@');
-      });
-      sheet.getRange(rowNumber, columns['Submission Timestamp'] + 1)
-        .setNumberFormat('yyyy-mm-dd hh:mm:ss');
+      // Typed Google Sheets table columns own their formats. Write values only.
       sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
       SpreadsheetApp.flush();
       const savedId = String(sheet.getRange(rowNumber, columns['Submission ID'] + 1)
@@ -182,19 +182,20 @@ function handleGeneralSurveyPost_(e) {
       throw new Error('Saved submission not found in GE General Form. The original row may have been removed or created by a different deployment. No popup answers were written.');
     }
     const outcomeRow = LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function (key) {
+      if (key === 'anp') return data.anp === '' ? '' : Number(data.anp);
       return safeCell(data[key]);
     });
     const outcomeRange = sheet.getRange(rowNumber, columns['Presentation Done'] + 1, 1, outcomeRow.length);
-    const savedOutcomes = outcomeRange.getDisplayValues()[0];
+    const savedOutcomes = outcomeRange.getValues()[0];
     const alreadySent = String(sheet.getRange(rowNumber, columns['Email Sent Timestamp'] + 1)
       .getDisplayValues()[0][0] || '').trim() !== '';
-    const unchanged = outcomeRow.every(function (value, index) { return value === savedOutcomes[index]; });
+    const unchanged = generalSurveyOutcomesMatch_(outcomeRow, savedOutcomes);
     if (alreadySent && !unchanged) throw new Error('This submission has already been emailed. Contact the administrator to change its answers.');
     // Repeating a successful completion is safe and does not create another lead.
-    if (!unchanged) outcomeRange.setNumberFormat('@').setValues([outcomeRow]);
+    if (!unchanged) outcomeRange.setValues([outcomeRow]);
     SpreadsheetApp.flush();
-    const persisted = outcomeRange.getDisplayValues()[0];
-    if (!outcomeRow.every(function (value, index) { return value === persisted[index]; })) {
+    const persisted = outcomeRange.getValues()[0];
+    if (!generalSurveyOutcomesMatch_(outcomeRow, persisted)) {
       throw new Error('Popup answers could not be verified in Google Sheets. Please retry Confirm & Submit.');
     }
     return jsonResponse({ success: true });
@@ -203,6 +204,13 @@ function handleGeneralSurveyPost_(e) {
   } finally {
     if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+function generalSurveyOutcomesMatch_(expected, actual) {
+  return expected.every(function (value, index) {
+    if (typeof value === 'number') return actual[index] !== '' && Number(actual[index]) === value;
+    return value === actual[index];
+  });
 }
 
 function getGeneralSurveySheet_() {
@@ -363,8 +371,7 @@ function runAgentReports_(silent) {
 
       leads.forEach(function (lead) {
         lead.sheet.getRange(lead.rowNumber, lead.sentTimestampColumn + 1)
-          .setValue(sentAt)
-          .setNumberFormat('yyyy-mm-dd hh:mm:ss');
+          .setValue(sentAt);
       });
       SpreadsheetApp.flush();
       totalLeads += leads.length;

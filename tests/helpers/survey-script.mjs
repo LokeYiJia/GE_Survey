@@ -22,9 +22,11 @@ export function setupSurvey(globals = {}) {
       getRange(row, column, height = 1, width = 1) {
         assert.ok(row > 0 && column > 0 && row + height - 1 <= capacity)
         const range = {
+          getValues: () => Array.from({ length: height }, (_, r) =>
+            Array.from({ length: width }, (_, c) => data[row - 1 + r]?.[column - 1 + c] ?? '')),
           getDisplayValues: () => Array.from({ length: height }, (_, r) =>
             Array.from({ length: width }, (_, c) => String(data[row - 1 + r]?.[column - 1 + c] ?? ''))),
-          setNumberFormat() { return range },
+          setNumberFormat() { throw new Error("You can't set the number format of cells in a typed column.") },
           setValue(value) { return range.setValues([[value]]) },
           setValues(values) {
             assert.equal(values.length, height)
@@ -34,7 +36,11 @@ export function setupSurvey(globals = {}) {
               values.forEach((cells, r) => {
                 assert.equal(cells.length, width)
                 data[row - 1 + r] ??= []
-                cells.forEach((value, c) => { data[row - 1 + r][column - 1 + c] = value })
+                cells.forEach((value, c) => {
+                  // Sheets treats a leading apostrophe as a literal-text escape.
+                  data[row - 1 + r][column - 1 + c] = typeof value === 'string' && value.startsWith("'")
+                    ? value.slice(1) : value
+                })
               })
             })
             return range
