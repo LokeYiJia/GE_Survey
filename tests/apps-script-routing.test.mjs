@@ -1,96 +1,149 @@
 import assert from 'node:assert/strict'
-import { readFileSync } from 'node:fs'
 import { test } from 'node:test'
-import vm from 'node:vm'
+import { setupSurvey, lead, outcomes } from './helpers/survey-script.mjs'
+import { onRequest } from '../functions/api/submit-lead.js'
 
-const source = readFileSync(new URL('../google-apps-script/Code.gs', import.meta.url), 'utf8')
-
-function loadScript(globals = {}) {
-  const context = vm.createContext({
-    console,
-    ContentService: {
-      MimeType: { JSON: 'application/json' },
-      createTextOutput(text) {
-        return { text, setMimeType() { return this } }
-      },
-    },
-    ...globals,
-  })
-  vm.runInContext(source, context)
-  return context
-}
-
-test('shared project preserves Leadlane requests and explicitly routes survey health', () => {
-  const event = { postData: { contents: '{}' } }
-  const context = loadScript({
-    LeadlaneScript: {
-      handlePost: (input) => { assert.equal(input, event); return 'leadlane POST' },
-      handleGet: () => 'leadlane GET',
-    },
-  })
-  assert.equal(context.doPost(event), 'leadlane POST')
-  assert.equal(context.doGet(), 'leadlane GET')
-  assert.equal(context.doPost({ parameter: { route: 'general' } }).text,
-    JSON.stringify({ success: false, error: 'Missing request body' }))
-  const health = JSON.parse(context.doGet({ parameter: { route: 'general' } }).text)
-  assert.equal(health.service, 'GE Survey Lead Submission')
-  assert.equal(health.build, '2026-12-04-survey-leadlane-router-v4')
-})
-
-test('unknown routes never fall through to Leadlane', () => {
-  const context = loadScript({ LeadlaneScript: {
-    handlePost() { assert.fail('Unexpected Leadlane call') },
-    handleGet() { assert.fail('Unexpected Leadlane call') },
+test('Leadlane retains account/lookup requests; survey actions cannot reach it', () => {
+  const { context, post } = setupSurvey({ LeadlaneScript: {
+    handlePost: () => ({ text: JSON.stringify({ ok: true }) }),
+    handleGet: () => 'Leadlane health',
   } })
-  const event = { parameter: { route: 'unknown' } }
-  assert.equal(JSON.parse(context.doPost(event).text).success, false)
-  assert.equal(JSON.parse(context.doGet(event).text).success, false)
+  assert.deepEqual(post({ action: 'lookup' }, ''), { ok: true })
+  assert.equal(context.doGet(), 'Leadlane health')
+  assert.equal(post(lead, '').success, true)
+  assert.equal(post({ action: 'create' }, 'unknown').success, false)
+  const health = JSON.parse(context.doGet({ parameter: { route: 'general' } }).text)
+  assert.equal(health.success, true)
+  assert.equal(health.destinationSheet, 'GE General Form')
+  assert.equal(health.build, '2026-12-04-sheet-source-of-truth-v5')
 })
 
-test('survey route creates a row and completes the same row with Leadlane present', () => {
-  const rows = []
-  let headers
-  const sheet = {
-    getLastRow: () => rows.length + 1,
-    appendRow: (row) => rows.push(Array.from(row)),
-    getRange(row, column) {
-      return {
-        getDisplayValues: () => [headers],
-        setNumberFormat() { return this },
-        createTextFinder(id) {
-          return {
-            matchEntireCell() { return this },
-            findNext() {
-              const index = rows.findIndex((values) => values[column - 1] === id)
-              return index < 0 ? null : { getRow: () => index + 2 }
-            },
-          }
-        },
-        setValues(values) {
-          values[0].forEach((value, index) => { rows[row - 2][column - 1 + index] = value })
-        },
-      }
-    },
+test('first Submit persists all 24 columns; popup updates only the same row', () => {
+  const { post, sheet, writes } = setupSurvey({ LeadlaneScript: {
+    handlePost() { assert.fail('Survey reached Leadlane') },
+  } })
+  const { submissionId } = post(lead)
+  assert.ok(submissionId)
+  assert.equal(sheet.data.length, 2)
+  assert.equal(sheet.data[1].length, 24)
+  assert.equal(sheet.data[1][4], '01112345678')
+  assert.equal(sheet.data[1][5], '0123')
+  assert.equal(sheet.data[1][7], '0012048')
+  assert.equal(sheet.data[1][9], '')
+  assert.equal(sheet.data[1][22], submissionId)
+  const before = sheet.data[1].slice()
+  assert.equal(post({ ...outcomes, submissionId }).success, true)
+  assert.deepEqual(sheet.data[1].slice(17, 21), ['Yes', 'Yes', 'No', ''])
+  assert.deepEqual(sheet.data[1].slice(0, 17), before.slice(0, 17))
+  assert.deepEqual(sheet.data[1].slice(21), before.slice(21))
+  assert.equal(post({ ...outcomes, submissionId }).success, true)
+  assert.equal(writes.length, 2, 'A duplicate completion is a no-op')
+  assert.equal(sheet.data.length, 2)
+})
+
+test('finds moved rows and normalizes ID whitespace/case without relying on row numbers', () => {
+  const { post, sheet } = setupSurvey()
+  const { submissionId } = post(lead)
+  sheet.data.splice(1, 0, Array(24).fill(''))
+  sheet.data[2][22] = ' ' + submissionId.toUpperCase() + ' '
+  assert.equal(post({ ...outcomes, submissionId }).success, true)
+  assert.equal(sheet.data[2][17], 'Yes')
+  assert.equal(sheet.data[1][17], '')
+})
+
+test('missing or duplicate IDs cannot create or update unrelated rows', () => {
+  const { post, sheet, writes } = setupSurvey()
+  const { submissionId } = post(lead)
+  assert.equal(post({ ...outcomes, submissionId: '99999999-9999-4999-8999-999999999999' }).success, false)
+  assert.equal(writes.length, 1)
+  sheet.data.push(sheet.data[1].slice())
+  assert.match(post({ ...outcomes, submissionId }).error, /Duplicate Submission ID/)
+  assert.equal(writes.length, 1)
+})
+
+test('headers and ANP are checked before writing', () => {
+  const { post, sheet, writes } = setupSurvey()
+  const { submissionId } = post(lead)
+  assert.equal(post({ ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '' }).success, false)
+  assert.equal(writes.length, 1)
+  assert.equal(post({ ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '1500.25' }).success, true)
+  assert.equal(sheet.data[1][20], '1500.25')
+  sheet.data[0][22] = 'Incorrect Header'
+  assert.match(post(lead).error, /Sheet header mismatch/)
+  assert.equal(writes.length, 2)
+})
+
+test('already emailed rows cannot silently change; identical retry succeeds', () => {
+  const { post, sheet } = setupSurvey()
+  const { submissionId } = post(lead)
+  post({ ...outcomes, submissionId })
+  sheet.data[1][23] = '2026-12-04 12:00:00'
+  assert.equal(post({ ...outcomes, submissionId }).success, true)
+  assert.match(post({ ...outcomes, submissionId, potentialFollowUp: 'No' }).error, /already been emailed/)
+})
+
+test('create never reports success when Sheets did not persist the ID', () => {
+  const { post, context, pending } = setupSurvey()
+  context.SpreadsheetApp.flush = () => { pending.length = 0 }
+  const result = post(lead)
+  assert.equal(result.success, false)
+  assert.equal(result.submissionId, undefined)
+  assert.match(result.error, /Submission ID was not saved/)
+})
+
+test('manual and daily reports send only completed unsent sheet rows and stamp the source', () => {
+  const emails = []
+  const { post, context, sheet, makeSheet } = setupSurvey({ MailApp: {
+    getRemainingDailyQuota: () => 100,
+    sendEmail: (email) => emails.push(email),
+  } })
+  const headers = sheet.data[0].slice()
+  const second = makeSheet('Hospital Survey', [headers], 469143254)
+  for (const [index, name] of ['GDG Form', 'Baby Fair Survey', 'Wedding Expo Survey'].entries()) {
+    makeSheet(name, [headers], 100 + index)
   }
-  const id = '123e4567-e89b-12d3-a456-426614174000'
-  const context = loadScript({
-    LeadlaneScript: { handlePost() { assert.fail('Survey reached Leadlane') } },
-    SpreadsheetApp: { openById: () => ({ getSheetByName: () => sheet }) },
-    LockService: { getScriptLock: () => ({ waitLock() {}, releaseLock() {} }) },
-    Utilities: { getUuid: () => id },
+  const { submissionId } = post(lead)
+  context.sendAgentReportsDaily()
+  assert.equal(emails.length, 0, 'Incomplete popup must not be emailed')
+  post({ ...outcomes, submissionId })
+  second.data.push(sheet.data[1].slice())
+  context.sendAgentReportsDaily()
+  assert.equal(emails.length, 1)
+  assert.equal(emails[0].to, lead.agentEmail)
+  assert.match(emails[0].subject, /2 leads/)
+  assert.ok(sheet.data[1][23])
+  assert.ok(second.data[1][23])
+  context.SpreadsheetApp.getUi = () => ({ alert() {}, ButtonSet: { OK: 'OK' } })
+  context.sendAgentReports()
+  assert.equal(emails.length, 1, 'Manual fallback must not resend stamped leads')
+})
+
+test('Cloudflare create and complete reach the real Apps Script writer using Google redirect', async (t) => {
+  const { context, sheet } = setupSurvey()
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  let redirectBody
+  globalThis.fetch = async (url, options) => {
+    if (new URL(url).hostname === 'script.googleusercontent.com') {
+      assert.equal(options.method, 'GET')
+      return new Response(redirectBody, { headers: { 'Content-Type': 'application/json' } })
+    }
+    assert.equal(new URL(url).searchParams.get('route'), 'general')
+    redirectBody = context.doPost({ parameter: { route: 'general' }, postData: { contents: options.body } }).text
+    return new Response(null, { status: 302, headers: { Location: 'https://script.googleusercontent.com/test-result' } })
+  }
+  const request = (body) => onRequest({
+    request: new Request('https://survey.test/api/submit-lead', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body),
+    }),
+    env: { GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/test/exec' },
   })
-  headers = vm.runInContext('Array.from(LEADS_GATHERING_CONFIG.expectedHeaders)', context)
-  const submit = (body) => JSON.parse(context.doPost({
-    parameter: { route: 'general' }, postData: { contents: JSON.stringify(body) },
-  }).text)
-  assert.equal(submit({ action: 'create', fullName: 'Test Person', gmName: '' }).submissionId, id)
-  assert.equal(rows.length, 1)
-  assert.equal(rows[0][3], 'Test Person')
-  assert.equal(rows[0][9], '')
-  assert.equal(submit({
-    action: 'complete', submissionId: id,
-    presentationDone: 'Yes', potentialFollowUp: 'No', onTheSpotCloseCase: 'No', anp: '',
-  }).success, true)
-  assert.equal(rows.length, 1)
-  assert.deepEqual(rows[0].slice(17, 21), ['Yes', 'No', 'No', ''])
+  const created = await request({ ...lead, existingInsurancePlans: [], financialPriorities: [], consent: true })
+  assert.equal(created.status, 200)
+  const { submissionId } = await created.json()
+  const completed = await request({ ...outcomes, submissionId })
+  assert.equal(completed.status, 200)
+  assert.equal(sheet.data.length, 2)
+  assert.equal(sheet.data[1][22], submissionId)
+  assert.equal(sheet.data[1][17], 'Yes')
 })

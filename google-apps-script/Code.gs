@@ -1,6 +1,7 @@
 const LEADS_GATHERING_CONFIG = {
   spreadsheetId: '1PWhuDutSTs1Bg2lirVozX75ToFkvvnQBhF0Lmethncw',
   sheetName: 'GE General Form',
+  sheetId: 1141860031,
   reportSheetNames: [
     'GDG Form',
     'GE General Form',
@@ -8,59 +9,58 @@ const LEADS_GATHERING_CONFIG = {
     'Hospital Survey',
     'Wedding Expo Survey',
   ],
-  scriptBuild: '2026-12-04-survey-leadlane-router-v4',
-  expectedHeaders:
-  [
-  'Date',
-  'Roadshow Location',
-  'Roadshow State',
-  'Full Name',
-  'Mobile Number',
-  'IC Num (last 4 digits)',
-  'Agent Name',
-  'Agent ID',
-  'Agent Email',
-  'GM Name',
-  'Current Insurance Company',
-  'Age Band',
-  'Marital Status',
-  'Employment Type',
-  'Monthly Income',
-  'Existing Insurance Plan',
-  'Financial Priorities in the next 12 months',
-  'Presentation Done',
-  'Potential Follow Up',
-  'On the Spot Close Case',
-  'ANP',
-  'Submission Timestamp',
-  'Submission ID',
-  'Email Sent Timestamp',
+  scriptBuild: '2026-12-04-sheet-source-of-truth-v5',
+  expectedHeaders: [
+    'Date',
+    'Roadshow Location',
+    'Roadshow State',
+    'Full Name',
+    'Mobile Number',
+    'IC Num (last 4 digits)',
+    'Agent Name',
+    'Agent ID',
+    'Agent Email',
+    'GM Name',
+    'Current Insurance Company',
+    'Age Band',
+    'Marital Status',
+    'Employment Type',
+    'Monthly Income',
+    'Existing Insurance Plan',
+    'Financial Priorities in the next 12 months',
+    'Presentation Done',
+    'Potential Follow Up',
+    'On the Spot Close Case',
+    'ANP',
+    'Submission Timestamp',
+    'Submission ID',
+    'Email Sent Timestamp',
   ],
   baseColumnKeys: [
-  'date',
-  'roadshowLocation',
-  'roadshowState',
-  'fullName',
-  'mobileNumber',
-  'icLast4',
-  'agentName',
-  'agentId',
-  'agentEmail',
-  'gmName',
-  'currentInsuranceCompany',
-  'ageBand',
-  'maritalStatus',
-  'employmentType',
-  'monthlyPersonalIncome',
-  'existingInsurancePlans',
-  'financialPriorities',
+    'date',
+    'roadshowLocation',
+    'roadshowState',
+    'fullName',
+    'mobileNumber',
+    'icLast4',
+    'agentName',
+    'agentId',
+    'agentEmail',
+    'gmName',
+    'currentInsuranceCompany',
+    'ageBand',
+    'maritalStatus',
+    'employmentType',
+    'monthlyPersonalIncome',
+    'existingInsurancePlans',
+    'financialPriorities',
   ],
   outcomeColumnKeys: [
-  'presentationDone',
-  'potentialFollowUp',
-  'onTheSpotCloseCase',
-  'anp',
-  ]
+    'presentationDone',
+    'potentialFollowUp',
+    'onTheSpotCloseCase',
+    'anp',
+  ],
 };
 
 function getLeadsGatheringSpreadsheet_() {
@@ -81,6 +81,18 @@ function onOpen() {
 function doPost(e) {
   const route = String(e && e.parameter && e.parameter.route || '').trim();
   if (route === 'general') return handleGeneralSurveyPost_(e);
+  // Older survey clients did not include a route. Their two write actions
+  // must never be passed to Leadlane's account/lookup API.
+  if (route === '') {
+    try {
+      const data = JSON.parse(e && e.postData && e.postData.contents || '{}');
+      if (data && (data.action === 'create' || data.action === 'complete')) {
+        return handleGeneralSurveyPost_(e);
+      }
+    } catch (error) {
+      return jsonResponse({ success: false, error: 'Invalid JSON request body' });
+    }
+  }
   if (route === '' || route === 'leadlane') {
     if (typeof LeadlaneScript !== 'undefined') return LeadlaneScript.handlePost(e);
     // Also support installing this file as a standalone survey project.
@@ -102,95 +114,126 @@ function doGet(e) {
 // Identifies this deployment when its /exec?route=general URL is opened.
 // It contains no submission data or secrets.
 function generalSurveyHealth_() {
-  return jsonResponse({
-    success: true,
-    service: 'GE Survey Lead Submission',
-    build: LEADS_GATHERING_CONFIG.scriptBuild,
-    destinationSheet: LEADS_GATHERING_CONFIG.sheetName,
-  });
+  try {
+    getGeneralSurveySheet_();
+    return jsonResponse({
+      success: true,
+      service: 'GE Survey Lead Submission',
+      build: LEADS_GATHERING_CONFIG.scriptBuild,
+      destinationSheet: LEADS_GATHERING_CONFIG.sheetName,
+    });
+  } catch (error) {
+    return generalSurveyError_(error);
+  }
 }
 
 function handleGeneralSurveyPost_(e) {
+  const lock = LockService.getScriptLock();
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonResponse({ success: false, error: 'Missing request body' });
     }
 
     const data = JSON.parse(e.postData.contents);
-    const sheet = getLeadsGatheringSpreadsheet_().getSheetByName(LEADS_GATHERING_CONFIG.sheetName);
-    if (!sheet) {
-      throw new Error('Sheet tab not found: ' + LEADS_GATHERING_CONFIG.sheetName);
-    }
-
-    verifyHeaders_(sheet);
-
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Invalid payload');
     }
-
-    // Use the same script-wide lock as report sending so a report cannot read a
-    // row while the form is creating or completing it.
-    const lock = LockService.getScriptLock();
-    lock.waitLock(10000);
-    try {
-      if (data.action === 'create') {
-        // The four outcome cells start blank and are completed by the second request.
-        const baseRow = LEADS_GATHERING_CONFIG.baseColumnKeys.map(function (key) {
-          return safeCell(data[key]);
-        });
-        const emptyOutcomes = LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function () { return ''; });
-        const submissionTimestamp = new Date();
-        const submissionId = Utilities.getUuid();
-
-        sheet.appendRow([
-          ...baseRow,
-          ...emptyOutcomes,
-          submissionTimestamp,
-          submissionId,
-          '',
-        ]);
-
-        const appendedRowNumber = sheet.getLastRow();
-        sheet.getRange(appendedRowNumber, 22).setNumberFormat('yyyy-mm-dd hh:mm:ss');
-        return jsonResponse({ success: true, submissionId: submissionId });
-      }
-
-      if (data.action === 'complete') {
-        const submissionId = data.submissionId == null ? '' : String(data.submissionId);
-        if (!/^[0-9a-f-]{36}$/i.test(submissionId)) {
-          throw new Error('Invalid submission ID');
-        }
-
-        const dataRowCount = sheet.getLastRow() - 1;
-        if (dataRowCount < 1) throw new Error('Submission not found');
-
-        const idCell = sheet
-          .getRange(2, 23, dataRowCount, 1)
-          .createTextFinder(submissionId)
-          .matchEntireCell(true)
-          .findNext();
-        if (!idCell) throw new Error('Submission not found');
-
-        validateOutcomes(data);
-        const outcomeRow = LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function (key) {
-          return safeCell(data[key]);
-        });
-        sheet.getRange(idCell.getRow(), 18, 1, outcomeRow.length).setValues([outcomeRow]);
-        return jsonResponse({ success: true });
-      }
-
+    if (data.action !== 'create' && data.action !== 'complete') {
       throw new Error('Invalid submission action');
-    } finally {
-      lock.releaseLock();
     }
-  } catch (error) {
-    console.error(error);
-    const message = error && error.message ? String(error.message) : String(error);
-    return jsonResponse({
-      success: false,
-      error: '[' + LEADS_GATHERING_CONFIG.scriptBuild  + '] ' + message,
+    // Both stages operate on this same workbook/tab under the same lock.
+    // Every successful response follows a flush and a read-back from Sheets.
+    lock.waitLock(10000);
+    const sheet = getGeneralSurveySheet_();
+    const columns = getColumnIndexes_();
+    if (data.action === 'create') {
+      const submissionId = Utilities.getUuid();
+      const row = LEADS_GATHERING_CONFIG.baseColumnKeys.map(function (key) {
+        return safeCell(data[key]);
+      }).concat(
+        LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function () { return ''; }),
+        [new Date(), submissionId, '']
+      );
+      const rowNumber = sheet.getLastRow() + 1;
+      if (rowNumber > sheet.getMaxRows()) {
+        sheet.insertRowsAfter(sheet.getMaxRows(), rowNumber - sheet.getMaxRows());
+      }
+      // Preserve leading zeroes in contact details, Agent ID and Submission ID.
+      ['Mobile Number', 'IC Num (last 4 digits)', 'Agent ID', 'Submission ID'].forEach(function (header) {
+        sheet.getRange(rowNumber, columns[header] + 1).setNumberFormat('@');
+      });
+      sheet.getRange(rowNumber, columns['Submission Timestamp'] + 1)
+        .setNumberFormat('yyyy-mm-dd hh:mm:ss');
+      sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
+      SpreadsheetApp.flush();
+      const savedId = String(sheet.getRange(rowNumber, columns['Submission ID'] + 1)
+        .getDisplayValues()[0][0] || '').trim();
+      if (savedId !== submissionId) throw new Error('Submission ID was not saved. Contact the administrator before submitting again.');
+      return jsonResponse({ success: true, submissionId: savedId });
+    }
+
+    const submissionId = String(data.submissionId || '').trim().toLowerCase();
+    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(submissionId)) {
+      throw new Error('Invalid submission ID');
+    }
+    validateOutcomes(data);
+    const rowNumber = findGeneralSurveyRow_(sheet, columns, submissionId);
+    if (!rowNumber) {
+      throw new Error('Saved submission not found in GE General Form. The original row may have been removed or created by a different deployment. No popup answers were written.');
+    }
+    const outcomeRow = LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function (key) {
+      return safeCell(data[key]);
     });
+    const outcomeRange = sheet.getRange(rowNumber, columns['Presentation Done'] + 1, 1, outcomeRow.length);
+    const savedOutcomes = outcomeRange.getDisplayValues()[0];
+    const alreadySent = String(sheet.getRange(rowNumber, columns['Email Sent Timestamp'] + 1)
+      .getDisplayValues()[0][0] || '').trim() !== '';
+    const unchanged = outcomeRow.every(function (value, index) { return value === savedOutcomes[index]; });
+    if (alreadySent && !unchanged) throw new Error('This submission has already been emailed. Contact the administrator to change its answers.');
+    // Repeating a successful completion is safe and does not create another lead.
+    if (!unchanged) outcomeRange.setNumberFormat('@').setValues([outcomeRow]);
+    SpreadsheetApp.flush();
+    const persisted = outcomeRange.getDisplayValues()[0];
+    if (!outcomeRow.every(function (value, index) { return value === persisted[index]; })) {
+      throw new Error('Popup answers could not be verified in Google Sheets. Please retry Confirm & Submit.');
+    }
+    return jsonResponse({ success: true });
+  } catch (error) {
+    return generalSurveyError_(error);
+  } finally {
+    if (lock.hasLock()) lock.releaseLock();
   }
+}
+
+function getGeneralSurveySheet_() {
+  const sheet = getLeadsGatheringSpreadsheet_().getSheetById(LEADS_GATHERING_CONFIG.sheetId);
+  if (!sheet || sheet.getName() !== LEADS_GATHERING_CONFIG.sheetName) {
+    throw new Error('Expected destination tab GE General Form was not found. Check the spreadsheet and tab configuration.');
+  }
+  verifyHeaders_(sheet);
+  return sheet;
+}
+
+function findGeneralSurveyRow_(sheet, columns, submissionId) {
+  const count = sheet.getLastRow() - 1;
+  if (count < 1) return 0;
+  const ids = sheet.getRange(2, columns['Submission ID'] + 1, count, 1).getDisplayValues();
+  let found = 0;
+  ids.forEach(function (values, index) {
+    if (String(values[0] || '').trim().toLowerCase() !== submissionId) return;
+    if (found) throw new Error('Duplicate Submission ID in GE General Form. Contact the administrator.');
+    found = index + 2;
+  });
+  return found;
+}
+
+function generalSurveyError_(error) {
+  console.error(error);
+  return jsonResponse({
+    success: false,
+    error: '[' + LEADS_GATHERING_CONFIG.scriptBuild + '] '
+      + (error && error.message ? String(error.message) : String(error)),
+  });
 }
 
 // Manual failsafe called from the Agent Reports menu.
