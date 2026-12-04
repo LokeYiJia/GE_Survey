@@ -111,7 +111,11 @@ function isAllowedGoogleRedirect(value) {
 }
 
 async function fetchGoogleAppsScript(url, options) {
-  const response = await fetch(url, { ...options, redirect: 'manual' })
+  // The shared Apps Script project's default handler belongs to Leadlane.
+  // Always select the survey handler for both health and submission requests.
+  const surveyUrl = new URL(url)
+  surveyUrl.searchParams.set('route', 'general')
+  const response = await fetch(surveyUrl.toString(), { ...options, redirect: 'manual' })
   if (![301, 302, 303, 307, 308].includes(response.status)) return response
 
   const location = response.headers.get('location')
@@ -152,7 +156,17 @@ function responseBodySummary(parsedResult) {
   if (parsedResult.parsed) {
     const value = parsedResult.value
     if (value && typeof value === 'object' && !Array.isArray(value)) {
-      return `JSON object with keys: ${Object.keys(value).slice(0, 12).join(', ') || '(none)'}`
+      const parts = [`JSON object with keys: ${Object.keys(value).slice(0, 12).join(', ') || '(none)'}`]
+      // Show only a short service identifier, never a nested response or URL.
+      if (typeof value.api === 'string' && /^[a-zA-Z0-9 _./:-]{1,80}$/.test(value.api)
+        && !value.api.includes('://')) {
+        parts.push(`api: ${value.api}`)
+      }
+      if (typeof value.ok === 'boolean') parts.push(`ok: ${value.ok}`)
+      if (value.error && typeof value.error === 'object') {
+        parts.push(`error keys: ${Object.keys(value.error).slice(0, 12).join(', ')}`)
+      }
+      return parts.join('; ')
     }
     return `JSON value of type ${Array.isArray(value) ? 'array' : typeof value}`
   }
@@ -376,8 +390,11 @@ export async function onRequest({ request, env }) {
     const parsedResult = parseUpstreamJson(responseText)
     const result = parsedResult.value
     if (!result || result.success !== true) {
-      const details = typeof result?.error === 'string'
-        ? result.error.slice(0, 500)
+      const destinationError = typeof result?.error === 'string'
+        ? result.error
+        : typeof result?.error?.message === 'string' ? result.error.message : ''
+      const details = destinationError
+        ? destinationError.slice(0, 500)
         : `Google Apps Script returned an unexpected response (${upstreamSummary(webhookResponse)}; ${responseBodySummary(parsedResult)})`
       console.error('Google Apps Script reported an error:', details)
       return json({

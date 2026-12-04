@@ -69,6 +69,14 @@ GOOGLE_SHEETS_WEBHOOK_URL=https://script.google.com/macros/s/YOUR_DEPLOYMENT_ID/
 
 The script verifies all 24 headers. The first submit appends the 17 lead fields, four blank outcome cells, a server-generated timestamp, a unique submission ID, and a blank email-sent timestamp. The popup submit uses that ID to update only the four outcome cells in the same row. It reads row 1 for validation but never writes to or changes it. The `Submission ID` and `Email Sent Timestamp` columns can be hidden in Google Sheets. If the script changes later, create a new deployment version from **Manage deployments**.
 
+### Sharing the Apps Script project with Leadlane
+
+`Code.gs` supplies the project's single global `doPost(e)` and `doGet(e)` dispatcher. Remove the old global wrappers that call `LeadlaneScript.handlePost(e)` or `LeadlaneScript.handleGet(e)` directly, and remove or rename any other duplicate global web handlers. Keep the `LeadlaneScript` service implementation/library in place.
+
+Cloudflare automatically adds `route=general` to the configured Apps Script URL for both survey submits and health checks. These requests use the survey handler; requests without a route (or with `route=leadlane`) still use Leadlane when it is installed. Other integrations with separate web handlers need their own explicit dispatcher routes before being used in this shared project. This file also works as a standalone survey project without Leadlane.
+
+Deploy the revised Apps Script as a new version and deploy the revised Cloudflare Function. The existing `GOOGLE_SHEETS_WEBHOOK_URL` can retain its `/exec` URL. For a direct browser check of the survey handler, open `/exec?route=general`; expect service `GE Survey Lead Submission` and build `2026-12-04-survey-leadlane-router-v4`.
+
 ## Send grouped agent reports
 
 After saving the Apps Script, reload the Google Sheet. An **Agent Reports** menu will appear next to **Extensions**. Select **Install/reinstall daily midnight sending** once to create the daily time-driven trigger at approximately 12:00 AM in the `Asia/Kuala_Lumpur` timezone. Apps Script trigger times are approximate rather than exact. The **Send unsent agent reports now** menu item remains available as a manual fallback.

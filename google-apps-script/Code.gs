@@ -8,7 +8,7 @@ const LEADS_GATHERING_CONFIG = {
     'Hospital Survey',
     'Wedding Expo Survey',
   ],
-  scriptBuild: '2026-11-28-current-sheet-names-v3',
+  scriptBuild: '2026-12-04-survey-leadlane-router-v4',
   expectedHeaders:
   [
   'Date',
@@ -76,9 +76,32 @@ function onOpen() {
     .addToUi();
 }
 
-// Identifies this deployment when its /exec URL is opened in a browser.
+// These must be the only global doPost/doGet functions in the Apps Script
+// project. Remove the old wrappers that call LeadlaneScript directly.
+function doPost(e) {
+  const route = String(e && e.parameter && e.parameter.route || '').trim();
+  if (route === 'general') return handleGeneralSurveyPost_(e);
+  if (route === '' || route === 'leadlane') {
+    if (typeof LeadlaneScript !== 'undefined') return LeadlaneScript.handlePost(e);
+    // Also support installing this file as a standalone survey project.
+    if (route === '') return handleGeneralSurveyPost_(e);
+  }
+  return jsonResponse({ success: false, error: 'Unknown or unavailable webhook route' });
+}
+
+function doGet(e) {
+  const route = String(e && e.parameter && e.parameter.route || '').trim();
+  if (route === 'general') return generalSurveyHealth_();
+  if (route === '' || route === 'leadlane') {
+    if (typeof LeadlaneScript !== 'undefined') return LeadlaneScript.handleGet(e);
+    if (route === '') return generalSurveyHealth_();
+  }
+  return jsonResponse({ success: false, error: 'Unknown or unavailable webhook route' });
+}
+
+// Identifies this deployment when its /exec?route=general URL is opened.
 // It contains no submission data or secrets.
-function doGet() {
+function generalSurveyHealth_() {
   return jsonResponse({
     success: true,
     service: 'GE Survey Lead Submission',
@@ -87,7 +110,7 @@ function doGet() {
   });
 }
 
-function doPost(e) {
+function handleGeneralSurveyPost_(e) {
   try {
     if (!e || !e.postData || !e.postData.contents) {
       return jsonResponse({ success: false, error: 'Missing request body' });

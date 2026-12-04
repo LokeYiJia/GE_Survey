@@ -61,12 +61,15 @@ test('rejects unsupported methods with Allow header', async () => {
 })
 
 test('health check identifies the Apps Script deployment', async () => {
-  globalThis.fetch = async () => Response.json({
+  globalThis.fetch = async (url) => {
+    assert.equal(new URL(url).searchParams.get('route'), 'general')
+    return Response.json({
     success: true,
     service: 'GE Survey Lead Submission',
     build: '2026-11-28-current-sheet-names-v3',
     destinationSheet: 'GE General Form',
-  })
+    })
+  }
 
   const response = await onRequest({
     request: new Request('https://survey.example/api/submit-lead'),
@@ -108,7 +111,7 @@ test('creates a lead and returns its submission ID', async () => {
   const response = await onRequest({ request: post(), env })
   assert.equal(response.status, 200)
   assert.deepEqual(await response.json(), { success: true, submissionId })
-  assert.equal(forwardedUrl, env.GOOGLE_SHEETS_WEBHOOK_URL)
+  assert.equal(forwardedUrl, env.GOOGLE_SHEETS_WEBHOOK_URL + '?route=general')
   assert.deepEqual(Object.keys(forwardedPayload), [
     'action',
     'date',
@@ -308,4 +311,30 @@ test('returns the Apps Script diagnostic when the destination reports an error',
   assert.equal(response.status, 502)
   assert.equal(result.error, 'Data destination reported an error')
   assert.equal(result.details, 'Sheet header mismatch. Column 6 does not match')
+})
+
+test('reports a nested destination error without accepting the other API schema', async () => {
+  globalThis.fetch = async () => Response.json({
+    ok: false,
+    api: 'tracking',
+    error: { code: 'UNKNOWN_ACTION', message: 'Unsupported action: create' },
+  })
+  const response = await onRequest({ request: post(), env })
+  assert.equal(response.status, 502)
+  assert.equal((await response.json()).details, 'Unsupported action: create')
+})
+
+test('health check identifies an unexpected API without exposing its response data', async () => {
+  globalThis.fetch = async () => Response.json({
+    ok: false,
+    api: 'tracking',
+    error: { code: 'UNKNOWN_ACTION', privateData: 'do not expose this' },
+  })
+  const response = await onRequest({
+    request: new Request('https://survey.example/api/submit-lead'), env,
+  })
+  const result = await response.json()
+  assert.equal(response.status, 502)
+  assert.match(result.details, /api: tracking; ok: false/)
+  assert.doesNotMatch(JSON.stringify(result), /do not expose this/)
 })
