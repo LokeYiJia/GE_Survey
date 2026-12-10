@@ -9,7 +9,8 @@ const LEADS_GATHERING_CONFIG = {
     'Hospital Survey',
     'Wedding Expo Survey',
   ],
-  scriptBuild: '2026-12-04-typed-columns-v6',
+  scriptBuild: '2026-12-04-submission-timestamp-v7',
+  timeZone: 'Asia/Kuala_Lumpur',
   expectedHeaders: [
     'Date',
     'Roadshow Location',
@@ -148,6 +149,9 @@ function handleGeneralSurveyPost_(e) {
     const columns = getColumnIndexes_();
     if (data.action === 'create') {
       const submissionId = Utilities.getUuid();
+      const submissionTimestamp = Utilities.formatDate(
+        new Date(), LEADS_GATHERING_CONFIG.timeZone, 'yyyy-MM-dd HH:mm:ss'
+      );
       const row = LEADS_GATHERING_CONFIG.baseColumnKeys.map(function (key) {
         // Preserve identifiers as text without changing a table column's format.
         if (['mobileNumber', 'icLast4', 'agentId'].indexOf(key) !== -1) {
@@ -157,7 +161,7 @@ function handleGeneralSurveyPost_(e) {
         return safeCell(data[key]);
       }).concat(
         LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function () { return ''; }),
-        [new Date(), submissionId, '']
+        [submissionTimestamp, submissionId, '']
       );
       const rowNumber = sheet.getLastRow() + 1;
       if (rowNumber > sheet.getMaxRows()) {
@@ -169,6 +173,15 @@ function handleGeneralSurveyPost_(e) {
       const savedId = String(sheet.getRange(rowNumber, columns['Submission ID'] + 1)
         .getDisplayValues()[0][0] || '').trim();
       if (savedId !== submissionId) throw new Error('Submission ID was not saved. Contact the administrator before submitting again.');
+      const storedTimestamp = sheet.getRange(rowNumber, columns['Submission Timestamp'] + 1)
+        .getValues()[0][0];
+      // Some Sheets column types coerce date strings into Date values.
+      const savedTimestamp = storedTimestamp instanceof Date
+        ? Utilities.formatDate(storedTimestamp, LEADS_GATHERING_CONFIG.timeZone, 'yyyy-MM-dd HH:mm:ss')
+        : String(storedTimestamp || '').trim();
+      if (savedTimestamp !== submissionTimestamp) {
+        throw new Error('The row was created but its Submission Timestamp could not be verified. Contact the administrator before submitting again.');
+      }
       return jsonResponse({ success: true, submissionId: savedId });
     }
 

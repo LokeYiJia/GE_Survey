@@ -15,7 +15,7 @@ test('Leadlane retains account/lookup requests; survey actions cannot reach it',
   const health = JSON.parse(context.doGet({ parameter: { route: 'general' } }).text)
   assert.equal(health.success, true)
   assert.equal(health.destinationSheet, 'GE General Form')
-  assert.equal(health.build, '2026-12-04-typed-columns-v6')
+  assert.equal(health.build, '2026-12-04-submission-timestamp-v7')
 })
 
 test('first Submit persists all 24 columns; popup updates only the same row', () => {
@@ -30,6 +30,7 @@ test('first Submit persists all 24 columns; popup updates only the same row', ()
   assert.equal(sheet.data[1][5], '0123')
   assert.equal(sheet.data[1][7], '0012048')
   assert.equal(sheet.data[1][9], '')
+  assert.equal(sheet.data[1][21], '2026-12-04 12:00:00')
   assert.equal(sheet.data[1][22], submissionId)
   const before = sheet.data[1].slice()
   assert.equal(post({ ...outcomes, submissionId }).success, true)
@@ -107,6 +108,33 @@ test('create never reports success when Sheets did not persist the ID', () => {
   assert.equal(result.success, false)
   assert.equal(result.submissionId, undefined)
   assert.match(result.error, /Submission ID was not saved/)
+})
+
+test('timestamp uses Malaysia time and is preserved when the popup is completed', () => {
+  const { context, post, sheet } = setupSurvey()
+  context.Utilities.formatDate = (date, timeZone, format) => {
+    assert.equal(timeZone, 'Asia/Kuala_Lumpur')
+    assert.equal(format, 'yyyy-MM-dd HH:mm:ss')
+    assert.ok(Number.isFinite(date.getTime()))
+    return '2026-12-05 00:00:01'
+  }
+  const { submissionId } = post(lead)
+  assert.ok(submissionId)
+  assert.equal(sheet.data[1][21], '2026-12-05 00:00:01')
+  assert.equal(post({ ...outcomes, submissionId }).success, true)
+  assert.equal(sheet.data[1][21], '2026-12-05 00:00:01')
+})
+
+test('a missing saved timestamp cannot return a successful submission', () => {
+  const { context, post, sheet } = setupSurvey()
+  const flush = context.SpreadsheetApp.flush
+  context.SpreadsheetApp.flush = () => {
+    flush()
+    if (sheet.data[1]) sheet.data[1][21] = ''
+  }
+  const result = post(lead)
+  assert.equal(result.success, false)
+  assert.match(result.error, /Submission Timestamp could not be verified/)
 })
 
 test('manual and daily reports send only completed unsent sheet rows and stamp the source', () => {

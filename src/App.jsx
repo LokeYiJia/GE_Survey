@@ -16,7 +16,7 @@ const initialSubmissionDetails = {
 }
 
 const options = {
-  roadshowLocation: ['BP Expo', 'Live Expo', 'Lotus E-Gate', 'Food Bayana'],
+  roadshowLocation: ['BP Expo', 'Live Expo', 'Lotus E-Gate', 'Golf Tournament'],
   roadshowState: [
     'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang',
     'Pulau Pinang', 'Perak', 'Perlis', 'Selangor', 'Terengganu',
