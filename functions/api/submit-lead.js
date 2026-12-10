@@ -1,3 +1,5 @@
+import { ROADSHOW_LOCATIONS } from '../../shared/roadshow-locations.js'
+
 const MAX_BODY_BYTES = 20_000
 
 const BASE_REQUIRED_TEXT_FIELDS = [
@@ -31,9 +33,8 @@ const OUTCOME_FIELD_LIMITS = {
 
 const ALLOWED_VALUES = {
   roadshowLocation: [
-    'BP Expo',
-    'Live Expo',
-    'Lotus E-Gate',
+    ...ROADSHOW_LOCATIONS,
+    // Accept submissions from an older form still open in a browser.
     'Food Bayana',
   ],
   roadshowState: [

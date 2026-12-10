@@ -1,6 +1,7 @@
 import assert from 'node:assert/strict'
 import { afterEach, test } from 'node:test'
 import { onRequest } from '../functions/api/submit-lead.js'
+import { ROADSHOW_LOCATIONS } from '../shared/roadshow-locations.js'
 
 const originalFetch = globalThis.fetch
 const env = {
@@ -265,7 +266,7 @@ test('accepts Food Bayana as a roadshow location', async () => {
   assert.equal(forwardedPayload.roadshowLocation, 'Food Bayana')
 })
 
-for (const roadshowLocation of ['BP Expo', 'Live Expo']) {
+for (const roadshowLocation of ROADSHOW_LOCATIONS) {
   test(`accepts ${roadshowLocation} as a roadshow location`, async () => {
     let forwardedPayload
     globalThis.fetch = async (_url, options) => {

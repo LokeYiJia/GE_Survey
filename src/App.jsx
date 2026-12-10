@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { ROADSHOW_LOCATIONS } from '../shared/roadshow-locations.js'
 
 const initialForm = {
   date: '', roadshowLocation: '', roadshowState: '', fullName: '', mobileNumber: '', icLast4: '',
@@ -16,7 +17,7 @@ const initialSubmissionDetails = {
 }
 
 const options = {
-  roadshowLocation: ['BP Expo', 'Live Expo', 'Lotus E-Gate', 'Golf Tournament'],
+  roadshowLocation: ROADSHOW_LOCATIONS,
   roadshowState: [
     'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang',
     'Pulau Pinang', 'Perak', 'Perlis', 'Selangor', 'Terengganu',

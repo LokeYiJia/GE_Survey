@@ -39,8 +39,8 @@ test('real Leadlane reads a survey-created lead from Sheets and never writes lea
   const bundle = readFileSync(leadlaneFile, 'utf8')
   vm.runInContext(bundle.slice(bundle.indexOf('var LeadlaneScript =')), context)
   makeSheet('Login and Password', [
-    ['Agent ID', 'Role', 'Status', 'Password Version', 'Created At', 'Updated At'],
-    [lead.agentId, 'agent', 'active', 2, '', ''],
+    ['Agent ID', 'Role', 'Status', 'Password', 'Password Version', 'Created At', 'Updated At'],
+    [lead.agentId, 'agent', 'active', 'Local-test-password-only', 2, '', ''],
   ], 1362473294)
   makeSheet('Roadshow Analytics', [
     ['Agent ID', 'Agent Name', 'Total Leads Collected', 'Roadshow Attended', 'Survey'],
