@@ -1,4 +1,4 @@
-import { ROADSHOW_LOCATIONS } from '../../shared/roadshow-locations.js'
+
 
 const MAX_BODY_BYTES = 20_000
 
@@ -32,11 +32,6 @@ const OUTCOME_FIELD_LIMITS = {
 }
 
 const ALLOWED_VALUES = {
-  roadshowLocation: [
-    ...ROADSHOW_LOCATIONS,
-    // Accept submissions from an older form still open in a browser.
-    'Food Bayana',
-  ],
   roadshowState: [
     'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang',
     'Pulau Pinang', 'Perak', 'Perlis', 'Selangor', 'Terengganu',
@@ -282,9 +277,7 @@ export async function onRequest({ request, env }) {
     }
     if (!isValidDate(cleaned.date)) return json({ success: false, error: 'Invalid date' }, 400)
 
-    if (!ALLOWED_VALUES.roadshowLocation.includes(cleaned.roadshowLocation)) {
-      return json({ success: false, error: 'Invalid roadshow location' }, 400)
-    }
+
 
     if (!ALLOWED_VALUES.roadshowState.includes(cleaned.roadshowState)) {
       return json({ success: false, error: 'Invalid roadshow state' }, 400)

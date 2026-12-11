@@ -1,5 +1,6 @@
+import { useRoadshowLocations } from './useRoadshowLocations.js';
 import { useEffect, useRef, useState } from 'react'
-import { ROADSHOW_LOCATIONS } from '../shared/roadshow-locations.js'
+
 
 const initialForm = {
   date: '', roadshowLocation: '', roadshowState: '', fullName: '', mobileNumber: '', icLast4: '',
@@ -17,7 +18,6 @@ const initialSubmissionDetails = {
 }
 
 const options = {
-  roadshowLocation: ROADSHOW_LOCATIONS,
   roadshowState: [
     'Johor', 'Kedah', 'Kelantan', 'Melaka', 'Negeri Sembilan', 'Pahang',
     'Pulau Pinang', 'Perak', 'Perlis', 'Selangor', 'Terengganu',
@@ -46,11 +46,11 @@ function TextField({ label, name, required, autoComplete = 'off', ...props }) {
   )
 }
 
-function SelectField({ label, name, value, values, onChange, required }) {
+function SelectField({ label, name, value, values, onChange, required, disabled }) {
   return (
     <label className="field">
       <span>{label}{required && <b aria-hidden="true"> *</b>}</span>
-      <select name={name} value={value} onChange={onChange} required={required} autoComplete="off">
+      <select disabled={disabled} name={name} value={value} onChange={onChange} required={required} autoComplete="off">
         <option value="" disabled>Select {label.toLowerCase()}</option>
         {values.map((option) => <option value={option} key={option}>{option}</option>)}
       </select>
@@ -91,6 +91,7 @@ function Section({ number, title, children }) {
 }
 
 export default function App() {
+  const { locations, locationError, locationsLoading, retryLocations } = useRoadshowLocations();
   const [form, setForm] = useState(initialForm)
   const [status, setStatus] = useState({ type: '', message: '' })
   const [submitting, setSubmitting] = useState(false)
@@ -305,7 +306,7 @@ export default function App() {
           <Section number="04" title="For Agent Use">
             <div className="grid two-col">
               <TextField label="Date" name="date" type="date" value={form.date} onChange={update} required />
-              <SelectField label="Roadshow Location" name="roadshowLocation" value={form.roadshowLocation} values={options.roadshowLocation} onChange={update} required />
+              {locationsLoading && <p role="status">Loading roadshow locations…</p>}{locationError && <p role="alert">{locationError} <button type="button" onClick={retryLocations}>Retry locations</button></p>}{!locationsLoading && !locationError && !locations.length && <p role="status">No roadshow locations are currently available. Contact your administrator.</p>}<SelectField label="Roadshow Location" name="roadshowLocation" value={form.roadshowLocation} values={locations} disabled={locationsLoading || !!locationError || !locations.length} onChange={update} required />
               <div className="grid-full-width">
                 <SelectField label="Roadshow State" name="roadshowState" value={form.roadshowState} values={options.roadshowState} onChange={update} required />
               </div>

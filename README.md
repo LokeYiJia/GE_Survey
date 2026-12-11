@@ -120,3 +120,9 @@ The browser posts only to `/api/submit-lead`. Cloudflare validates and cleans bo
 5. For a negative test, omit a required field and confirm that the form prevents submission.
 
 Never commit `.dev.vars`, `.env`, or a real webhook URL. `.env.example` documents the variable name only.
+
+## Admin-managed roadshow locations
+
+The form loads its location options from the shared workbook via GET /api/roadshow-locations. Set the Cloudflare Pages server variable LEADLANE_APPS_SCRIPT_URL to the deployed Leads_Tracker Apps Script /exec URL (the account/configuration backend, not this survey webhook). Publish the location-management Code.gs in that project first. Redeploy this website once after setting the variable. GOOGLE_SHEETS_WEBHOOK_URL continues to point to this survey's existing submission script.
+
+Manage GE General Form options in the Leads_Tracker admin page. Refresh/open the form to see changes. Failed configuration reads show Retry; inactive locations are excluded and no hardcoded dropdown fallback is used. Existing submissions are not edited.

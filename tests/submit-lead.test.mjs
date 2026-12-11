@@ -284,13 +284,13 @@ for (const roadshowLocation of ROADSHOW_LOCATIONS) {
   })
 }
 
-test('rejects a roadshow location outside the dropdown', async () => {
+test('rejects an oversized roadshow location', async () => {
   const response = await onRequest({
-    request: post({ ...validBody, roadshowLocation: 'Other Roadshow' }),
+    request: post({ ...validBody, roadshowLocation: 'x'.repeat(151) }),
     env,
   })
   assert.equal(response.status, 400)
-  assert.equal((await response.json()).error, 'Invalid roadshow location')
+  assert.match((await response.json()).error, /roadshowLocation/)
 })
 
 test('rejects an invalid agent email address', async () => {
