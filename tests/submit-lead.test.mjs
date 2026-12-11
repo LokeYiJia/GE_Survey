@@ -12,7 +12,7 @@ const submissionId = '123e4567-e89b-12d3-a456-426614174000'
 const validBody = {
   action: 'create',
   date: '2026-07-14',
-  roadshowLocation: '  Lotus E-Gate  ',
+  roadshowLocation: '  BP Expo  ',
   roadshowState: 'Kuala Lumpur',
   fullName: 'Test Person',
   mobileNumber: '+60 12 345 6789',
@@ -135,7 +135,7 @@ test('creates a lead and returns its submission ID', async () => {
   ])
   assert.equal(forwardedPayload.action, 'create')
   assert.equal(forwardedPayload.agentEmail, 'agent@example.com')
-  assert.equal(forwardedPayload.roadshowLocation, 'Lotus E-Gate')
+  assert.equal(forwardedPayload.roadshowLocation, 'BP Expo')
   assert.equal('consent' in forwardedPayload, false)
 })
 
