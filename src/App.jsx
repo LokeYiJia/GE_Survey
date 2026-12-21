@@ -97,7 +97,6 @@ export default function App() {
   const [submitting, setSubmitting] = useState(false)
   const [showSubmissionDetails, setShowSubmissionDetails] = useState(false)
   const [submissionDetails, setSubmissionDetails] = useState(initialSubmissionDetails)
-  const [submissionId, setSubmissionId] = useState('')
   const submissionLock = useRef(false)
   const statusRef = useRef(null)
   const modalTitleRef = useRef(null)
@@ -137,11 +136,29 @@ export default function App() {
     }))
   }
 
-  const createSubmission = async (event) => {
+  const continueToSubmissionDetails = (event) => {
     event.preventDefault()
     if (submissionLock.current) return
+    if (locationsLoading || locationError || !locations.includes(form.roadshowLocation)) {
+      setStatus({ type: 'error', message: 'Please select an available roadshow location.' })
+      return
+    }
     if (form.employmentType === 'Others' && !form.employmentTypeOther.trim()) {
       setStatus({ type: 'error', message: 'Please specify your employment type.' })
+      return
+    }
+
+    setStatus({ type: '', message: '' })
+    setShowSubmissionDetails(true)
+  }
+
+  const submitSurvey = async (event) => {
+    event.preventDefault()
+    if (submissionLock.current) return
+
+    const anp = submissionDetails.onTheSpotCloseCase === 'Yes' ? submissionDetails.anp.trim() : ''
+    if (submissionDetails.onTheSpotCloseCase === 'Yes' && !/^\d+(?:\.\d{1,2})?$/.test(anp)) {
+      setStatus({ type: 'error', message: 'ANP must be a number with no more than two decimal places.' })
       return
     }
 
@@ -153,13 +170,14 @@ export default function App() {
     try {
       const payload = {
         ...form,
-        action: 'create',
+        ...submissionDetails,
+        action: 'submit',
         employmentType: form.employmentType === 'Others'
           ? `Others: ${form.employmentTypeOther.trim()}`
           : form.employmentType,
+        anp,
       }
       delete payload.employmentTypeOther
-
       const response = await fetch('/api/submit-lead', {
         method: 'POST',
         headers: { 'Content-Type': 'application/json' },
@@ -174,63 +192,8 @@ export default function App() {
             || `Request failed with status ${response.status}`,
         )
       }
-
-      setSubmissionId(result.submissionId)
-      setShowSubmissionDetails(true)
-    } catch (error) {
-      const details = error instanceof Error ? error.message.trim() : ''
-      setStatus({
-        type: 'error',
-        message: details
-          ? `Submission failed: ${details}`
-          : 'Submission failed. Please try again or contact admin.',
-      })
-    } finally {
-      window.clearTimeout(timeoutId)
-      submissionLock.current = false
-      setSubmitting(false)
-    }
-  }
-
-  const completeSubmission = async (event) => {
-    event.preventDefault()
-    if (submissionLock.current) return
-
-    const anp = submissionDetails.anp.trim()
-    if (submissionDetails.onTheSpotCloseCase === 'Yes' && !/^\d+(?:\.\d{1,2})?$/.test(anp)) {
-      setStatus({ type: 'error', message: 'ANP must be a number with no more than two decimal places.' })
-      return
-    }
-
-    submissionLock.current = true
-    setSubmitting(true)
-    setStatus({ type: '', message: '' })
-    const controller = new AbortController()
-    const timeoutId = window.setTimeout(() => controller.abort(), 20000)
-    try {
-      const payload = {
-        action: 'complete',
-        submissionId,
-        ...submissionDetails,
-        anp,
-      }
-      const response = await fetch('/api/submit-lead', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify(payload),
-        signal: controller.signal,
-      })
-      const result = await response.json().catch(() => null)
-      if (!response.ok || result?.success !== true) {
-        throw new Error(
-          result?.details
-            || result?.error
-            || `Request failed with status ${response.status}`,
-        )
-      }
       setForm(initialForm)
       setSubmissionDetails(initialSubmissionDetails)
-      setSubmissionId('')
       setShowSubmissionDetails(false)
       setStatus({ type: 'success', message: 'Survey submitted successfully. Thank you.' })
       window.scrollTo({ top: 0, behavior: 'smooth' })
@@ -238,7 +201,9 @@ export default function App() {
       const details = error instanceof Error ? error.message.trim() : ''
       setStatus({
         type: 'error',
-        message: details
+        message: error?.name === 'AbortError'
+          ? 'The save timed out and may have reached Google Sheets. Please check with your administrator before submitting again.'
+          : details
           ? `Submission failed: ${details}`
           : 'Submission failed. Please try again or contact admin.',
       })
@@ -268,7 +233,7 @@ export default function App() {
           </div>
         )}
 
-        <form onSubmit={createSubmission} aria-busy={submitting} autoComplete="off">
+        <form onSubmit={continueToSubmissionDetails} aria-busy={submitting} autoComplete="off">
           <Section number="01" title="Personal Details">
             <div className="grid two-col">
               <div className="grid-full-width">
@@ -317,8 +282,8 @@ export default function App() {
             </div>
           </Section>
 
-          <button className="submit-button" type="submit" disabled={submitting}>
-            {submitting ? <><span className="spinner" aria-hidden="true" /> Submitting…</> : 'Submit Survey'}
+          <button className="submit-button" type="submit" disabled={submitting || locationsLoading || !!locationError || !locations.length}>
+            Continue
           </button>
         </form>
         <footer>
@@ -331,7 +296,8 @@ export default function App() {
         <div className="modal-backdrop">
           <form
             className="submission-modal"
-            onSubmit={completeSubmission}
+            onSubmit={submitSurvey}
+            aria-busy={submitting}
             role="dialog"
             aria-modal="true"
             aria-labelledby="submission-details-title"
@@ -370,6 +336,18 @@ export default function App() {
             )}
 
             <div className="modal-actions">
+              <button
+                className="secondary-button"
+                type="button"
+                disabled={submitting}
+                onClick={() => {
+                  if (submissionLock.current) return
+                  setStatus({ type: '', message: '' })
+                  setShowSubmissionDetails(false)
+                }}
+              >
+                Back
+              </button>
               <button className="submit-button" type="submit" disabled={submitting}>
                 {submitting ? <><span className="spinner" aria-hidden="true" /> Submitting...</> : 'Confirm & Submit'}
               </button>

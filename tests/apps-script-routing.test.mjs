@@ -15,7 +15,70 @@ test('Leadlane retains account/lookup requests; survey actions cannot reach it',
   const health = JSON.parse(context.doGet({ parameter: { route: 'general' } }).text)
   assert.equal(health.success, true)
   assert.equal(health.destinationSheet, 'GE General Form')
-  assert.equal(health.build, '2026-12-04-submission-timestamp-v7')
+  assert.equal(health.build, '2026-12-21-single-submit-v8')
+})
+
+test('combined submission writes one complete row and never scans existing Submission IDs', () => {
+  const { context, post, sheet, writes } = setupSurvey({ LeadlaneScript: {
+    handlePost() { assert.fail('Survey reached Leadlane') },
+  } })
+  const getRange = sheet.getRange.bind(sheet)
+  const reads = []
+  sheet.getRange = (row, column, height = 1, width = 1) => {
+    assert.ok(!(row === 2 && column === 23), 'Combined submit must not search the ID column')
+    const range = getRange(row, column, height, width)
+    const getValues = range.getValues
+    range.getValues = () => { reads.push([row, column, height, width]); return getValues() }
+    return range
+  }
+  const result = post({ ...lead, ...outcomes, action: 'submit', onTheSpotCloseCase: 'Yes', anp: '1250.50' }, '')
+  assert.equal(result.success, true)
+  assert.equal(sheet.data.length, 2)
+  assert.equal(writes.length, 1)
+  assert.equal(sheet.data[1].length, 24)
+  assert.equal(sheet.data[1][9], '')
+  assert.deepEqual(sheet.data[1].slice(17, 21), ['Yes', 'Yes', 'Yes', 1250.5])
+  assert.equal(sheet.data[1][21], '2026-12-04 12:00:00')
+  assert.equal(sheet.data[1][22], result.submissionId)
+  assert.deepEqual(reads, [[2, 18, 1, 6]])
+  assert.equal(context.LockService.getScriptLock().hasLock(), false)
+})
+
+test('incomplete combined submissions fail without writing a partial row', () => {
+  const { post, sheet, writes } = setupSurvey()
+  for (const body of [
+    { ...lead, action: 'submit' },
+    { ...lead, ...outcomes, action: 'submit', onTheSpotCloseCase: 'Yes', anp: '' },
+    { ...lead, ...outcomes, action: 'submit', potentialFollowUp: 'Maybe' },
+  ]) {
+    assert.equal(post(body).success, false)
+  }
+  assert.equal(sheet.data.length, 1)
+  assert.equal(writes.length, 0)
+})
+
+test('combined submissions retain separate rows and IDs while holding the write lock', () => {
+  const { context, post, sheet, writes } = setupSurvey()
+  let id = 1
+  context.Utilities.getUuid = () => `123e4567-e89b-42d3-a456-${String(id++).padStart(12, '0')}`
+  const getRange = sheet.getRange.bind(sheet)
+  sheet.getRange = (...args) => {
+    const range = getRange(...args)
+    const setValues = range.setValues
+    range.setValues = (values) => {
+      assert.equal(context.LockService.getScriptLock().hasLock(), true)
+      return setValues(values)
+    }
+    return range
+  }
+  const first = post({ ...lead, ...outcomes, action: 'submit', fullName: 'First Lead' })
+  const second = post({ ...lead, ...outcomes, action: 'submit', fullName: 'Second Lead' })
+  assert.equal(first.success, true)
+  assert.equal(second.success, true)
+  assert.notEqual(first.submissionId, second.submissionId)
+  assert.equal(sheet.data[1][3], 'First Lead')
+  assert.equal(sheet.data[2][3], 'Second Lead')
+  assert.equal(writes.length, 2)
 })
 
 test('first Submit persists all 24 columns; popup updates only the same row', () => {
@@ -162,6 +225,43 @@ test('manual and daily reports send only completed unsent sheet rows and stamp t
   context.SpreadsheetApp.getUi = () => ({ alert() {}, ButtonSet: { OK: 'OK' } })
   context.sendAgentReports()
   assert.equal(emails.length, 1, 'Manual fallback must not resend stamped leads')
+  post({ ...lead, ...outcomes, action: 'submit' })
+  context.sendAgentReports()
+  assert.equal(emails.length, 2, 'A single-submit row is immediately eligible for reporting')
+  assert.ok(sheet.data[2][23])
+})
+
+test('Cloudflare combined submit persists a complete row through the Apps Script redirect', async (t) => {
+  const { context, sheet, writes } = setupSurvey()
+  const originalFetch = globalThis.fetch
+  t.after(() => { globalThis.fetch = originalFetch })
+  let redirectBody
+  let posts = 0
+  globalThis.fetch = async (url, options) => {
+    if (new URL(url).hostname === 'script.googleusercontent.com') {
+      assert.equal(options.method, 'GET')
+      return new Response(redirectBody, { headers: { 'Content-Type': 'application/json' } })
+    }
+    posts++
+    assert.equal(new URL(url).searchParams.get('route'), 'general')
+    assert.equal(JSON.parse(options.body).action, 'submit')
+    redirectBody = context.doPost({ parameter: { route: 'general' }, postData: { contents: options.body } }).text
+    return new Response(null, { status: 302, headers: { Location: 'https://script.googleusercontent.com/test-result' } })
+  }
+  const response = await onRequest({
+    request: new Request('https://survey.test/api/submit-lead', {
+      method: 'POST', headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({ ...lead, ...outcomes, action: 'submit', existingInsurancePlans: [], financialPriorities: [], consent: true }),
+    }),
+    env: { GOOGLE_SHEETS_WEBHOOK_URL: 'https://script.google.com/macros/s/test/exec' },
+  })
+  assert.equal(response.status, 200)
+  const { submissionId } = await response.json()
+  assert.equal(posts, 1)
+  assert.equal(writes.length, 1)
+  assert.equal(sheet.data.length, 2)
+  assert.equal(sheet.data[1][22], submissionId)
+  assert.deepEqual(sheet.data[1].slice(17, 21), ['Yes', 'Yes', 'No', ''])
 })
 
 test('Cloudflare create and complete reach the real Apps Script writer using Google redirect', async (t) => {

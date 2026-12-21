@@ -9,7 +9,7 @@ const LEADS_GATHERING_CONFIG = {
     'Hospital Survey',
     'Wedding Expo Survey',
   ],
-  scriptBuild: '2026-12-04-submission-timestamp-v7',
+  scriptBuild: '2026-12-21-single-submit-v8',
   timeZone: 'Asia/Kuala_Lumpur',
   expectedHeaders: [
     'Date',
@@ -82,12 +82,12 @@ function onOpen() {
 function doPost(e) {
   const route = String(e && e.parameter && e.parameter.route || '').trim();
   if (route === 'general') return handleGeneralSurveyPost_(e);
-  // Older survey clients did not include a route. Their two write actions
+  // Older survey clients did not include a route. Survey write actions
   // must never be passed to Leadlane's account/lookup API.
   if (route === '') {
     try {
       const data = JSON.parse(e && e.postData && e.postData.contents || '{}');
-      if (data && (data.action === 'create' || data.action === 'complete')) {
+      if (data && ['submit', 'create', 'complete'].indexOf(data.action) !== -1) {
         return handleGeneralSurveyPost_(e);
       }
     } catch (error) {
@@ -139,15 +139,17 @@ function handleGeneralSurveyPost_(e) {
     if (!data || typeof data !== 'object' || Array.isArray(data)) {
       throw new Error('Invalid payload');
     }
-    if (data.action !== 'create' && data.action !== 'complete') {
+    if (['submit', 'create', 'complete'].indexOf(data.action) === -1) {
       throw new Error('Invalid submission action');
     }
+    // Reject incomplete popup answers before a complete submission can write.
+    if (data.action === 'submit' || data.action === 'complete') validateOutcomes(data);
     // Both stages operate on this same workbook/tab under the same lock.
     // Every successful response follows a flush and a read-back from Sheets.
     lock.waitLock(10000);
     const sheet = getGeneralSurveySheet_();
     const columns = getColumnIndexes_();
-    if (data.action === 'create') {
+    if (data.action === 'create' || data.action === 'submit') {
       const submissionId = Utilities.getUuid();
       const submissionTimestamp = Utilities.formatDate(
         new Date(), LEADS_GATHERING_CONFIG.timeZone, 'yyyy-MM-dd HH:mm:ss'
@@ -160,7 +162,10 @@ function handleGeneralSurveyPost_(e) {
         }
         return safeCell(data[key]);
       }).concat(
-        LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function () { return ''; }),
+        LEADS_GATHERING_CONFIG.outcomeColumnKeys.map(function (key) {
+          if (data.action === 'create') return '';
+          return key === 'anp' ? (data.anp === '' ? '' : Number(data.anp)) : safeCell(data[key]);
+        }),
         [submissionTimestamp, submissionId, '']
       );
       const rowNumber = sheet.getLastRow() + 1;
@@ -170,17 +175,20 @@ function handleGeneralSurveyPost_(e) {
       // Typed Google Sheets table columns own their formats. Write values only.
       sheet.getRange(rowNumber, 1, 1, row.length).setValues([row]);
       SpreadsheetApp.flush();
-      const savedId = String(sheet.getRange(rowNumber, columns['Submission ID'] + 1)
-        .getDisplayValues()[0][0] || '').trim();
+      // R:W contains all four outcomes, timestamp and ID: verify in one read.
+      const saved = sheet.getRange(rowNumber, columns['Presentation Done'] + 1, 1, 6).getValues()[0];
+      const savedId = String(saved[5] || '').trim();
       if (savedId !== submissionId) throw new Error('Submission ID was not saved. Contact the administrator before submitting again.');
-      const storedTimestamp = sheet.getRange(rowNumber, columns['Submission Timestamp'] + 1)
-        .getValues()[0][0];
+      const storedTimestamp = saved[4];
       // Some Sheets column types coerce date strings into Date values.
       const savedTimestamp = storedTimestamp instanceof Date
         ? Utilities.formatDate(storedTimestamp, LEADS_GATHERING_CONFIG.timeZone, 'yyyy-MM-dd HH:mm:ss')
         : String(storedTimestamp || '').trim();
       if (savedTimestamp !== submissionTimestamp) {
         throw new Error('The row was created but its Submission Timestamp could not be verified. Contact the administrator before submitting again.');
+      }
+      if (data.action === 'submit' && !generalSurveyOutcomesMatch_(row.slice(17, 21), saved.slice(0, 4))) {
+        throw new Error('The row was created but its popup answers could not be verified. Contact the administrator before submitting again.');
       }
       return jsonResponse({ success: true, submissionId: savedId });
     }
@@ -189,7 +197,6 @@ function handleGeneralSurveyPost_(e) {
     if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/.test(submissionId)) {
       throw new Error('Invalid submission ID');
     }
-    validateOutcomes(data);
     const rowNumber = findGeneralSurveyRow_(sheet, columns, submissionId);
     if (!rowNumber) {
       throw new Error('Saved submission not found in GE General Form. The original row may have been removed or created by a different deployment. No popup answers were written.');

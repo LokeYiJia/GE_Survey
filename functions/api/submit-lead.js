@@ -247,7 +247,7 @@ export async function onRequest({ request, env }) {
   const action = cleanText(body.action)
   let payload
 
-  if (action === 'create') {
+  if (action === 'create' || action === 'submit') {
     const cleaned = Object.fromEntries(
       Object.keys(BASE_FIELD_LIMITS).map((field) => [field, cleanText(body[field])]),
     )
@@ -329,10 +329,17 @@ export async function onRequest({ request, env }) {
       existingInsurancePlans: existingInsurancePlans.join(', '),
       financialPriorities: financialPriorities.join(', '),
     }
-  } else if (action === 'complete') {
-    const submissionId = cleanText(body.submissionId)
-    if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(submissionId)) {
-      return json({ success: false, error: 'Invalid submission ID' }, 400)
+  } else if (action !== 'complete') {
+    return json({ success: false, error: 'Invalid submission action' }, 400)
+  }
+
+  if (action === 'complete' || action === 'submit') {
+    if (action === 'complete') {
+      const submissionId = cleanText(body.submissionId)
+      if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(submissionId)) {
+        return json({ success: false, error: 'Invalid submission ID' }, 400)
+      }
+      payload = { action, submissionId }
     }
 
     const cleaned = Object.fromEntries(
@@ -358,15 +365,12 @@ export async function onRequest({ request, env }) {
     if (cleaned.onTheSpotCloseCase === 'No') cleaned.anp = ''
 
     payload = {
-      action,
-      submissionId,
+      ...payload,
       presentationDone: cleaned.presentationDone,
       potentialFollowUp: cleaned.potentialFollowUp,
       onTheSpotCloseCase: cleaned.onTheSpotCloseCase,
       anp: cleaned.anp,
     }
-  } else {
-    return json({ success: false, error: 'Invalid submission action' }, 400)
   }
 
   try {
@@ -397,7 +401,7 @@ export async function onRequest({ request, env }) {
         details,
       }, 502)
     }
-    if (action === 'create') {
+    if (action === 'create' || action === 'submit') {
       const submissionId = cleanText(result.submissionId)
       if (!/^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(submissionId)) {
         return json({ success: false, error: 'Data destination returned an invalid submission ID' }, 502)

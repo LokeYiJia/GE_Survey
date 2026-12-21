@@ -40,6 +40,64 @@ const validCompletion = {
   anp: '',
 }
 
+const validSubmission = {
+  ...validBody,
+  presentationDone: 'Yes',
+  potentialFollowUp: 'No',
+  onTheSpotCloseCase: 'No',
+  anp: '',
+  action: 'submit',
+}
+
+test('validates and forwards a complete survey in one submit request', async () => {
+  const calls = []
+  globalThis.fetch = async (url, options) => {
+    calls.push({ url, payload: JSON.parse(options.body) })
+    return Response.json({ success: true, submissionId })
+  }
+  const response = await onRequest({ request: post({ ...validSubmission, gmName: '' }), env })
+  assert.equal(response.status, 200)
+  assert.deepEqual(await response.json(), { success: true, submissionId })
+  assert.equal(calls.length, 1)
+  const { payload } = calls[0]
+  assert.equal(payload.action, 'submit')
+  assert.equal(payload.fullName, validBody.fullName)
+  assert.equal(payload.presentationDone, 'Yes')
+  assert.equal(payload.potentialFollowUp, 'No')
+  assert.equal(payload.onTheSpotCloseCase, 'No')
+  assert.equal(payload.gmName, '')
+  assert.equal(payload.anp, '')
+  assert.equal(payload.existingInsurancePlans, 'Medical Card')
+  assert.equal('submissionId' in payload, false)
+  assert.equal('consent' in payload, false)
+})
+
+test('rejects invalid combined fields before any Apps Script write', async () => {
+  globalThis.fetch = async () => assert.fail('Invalid survey reached Apps Script')
+  for (const overrides of [
+    { fullName: '' }, { consent: false }, { presentationDone: '' },
+    { potentialFollowUp: 'Maybe' }, { onTheSpotCloseCase: 'Yes', anp: '' },
+    { onTheSpotCloseCase: 'Yes', anp: '1.234' }, { icLast4: '12' },
+    { agentEmail: 'invalid' },
+  ]) {
+    const response = await onRequest({ request: post({ ...validSubmission, ...overrides }), env })
+    assert.equal(response.status, 400, JSON.stringify(overrides))
+  }
+})
+
+test('combined submission requires ANP only for Yes and rejects malformed destination IDs', async () => {
+  globalThis.fetch = async (_url, options) => {
+    const payload = JSON.parse(options.body)
+    assert.equal(payload.anp, payload.onTheSpotCloseCase === 'Yes' ? '1500.50' : '')
+    return Response.json({ success: true, submissionId })
+  }
+  for (const overrides of [{ onTheSpotCloseCase: 'Yes', anp: '1500.50' }, { anp: '123' }]) {
+    assert.equal((await onRequest({ request: post({ ...validSubmission, ...overrides }), env })).status, 200)
+  }
+  globalThis.fetch = async () => Response.json({ success: true })
+  assert.equal((await onRequest({ request: post(validSubmission), env })).status, 502)
+})
+
 function post(body = validBody, headers = {}) {
   return new Request('https://survey.example/api/submit-lead', {
     method: 'POST',

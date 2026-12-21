@@ -46,9 +46,9 @@ test('real Leadlane reads a survey-created lead from Sheets and never writes lea
     ['Agent ID', 'Agent Name', 'Total Leads Collected', 'Roadshow Attended', 'Survey'],
     [lead.agentId, lead.agentName, 1, lead.roadshowLocation, 'GE General Form'],
   ], 1522753025)
-  const { submissionId } = post(lead)
+  const { submissionId } = post({ ...lead, ...outcomes, action: 'submit', onTheSpotCloseCase: 'Yes', anp: '1000.25' })
   assert.ok(submissionId)
-  assert.equal(post({ ...outcomes, submissionId, onTheSpotCloseCase: 'Yes', anp: '1000.25' }).success, true)
+  assert.equal(writes.length, 1, 'The complete survey is persisted in one write')
   const stored = JSON.stringify(sheet.data)
   const writeCount = writes.length
   const lookup = () => post({ action: 'lookup', token }, '')
