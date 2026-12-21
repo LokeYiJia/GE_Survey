@@ -192,7 +192,16 @@ export default function App() {
             || `Request failed with status ${response.status}`,
         )
       }
-      setForm(initialForm)
+      setForm((current) => ({
+        ...initialForm,
+        date: current.date,
+        roadshowLocation: current.roadshowLocation,
+        roadshowState: current.roadshowState,
+        agentName: current.agentName,
+        agentId: current.agentId,
+        agentEmail: current.agentEmail,
+        gmName: current.gmName,
+      }))
       setSubmissionDetails(initialSubmissionDetails)
       setShowSubmissionDetails(false)
       setStatus({ type: 'success', message: 'Survey submitted successfully. Thank you.' })
